@@ -745,3 +745,14 @@ tr.row-link:active { background: var(--bench); }
 .special-row { margin-top: 12px; }
 .btn-special { flex-direction: column; gap: 2px; font-weight: 700; }
 .btn-special small { font-size: 0.8rem; font-weight: 600; opacity: 0.75; }
+
+/* Publiceren naar spelers + spelerspagina */
+.publish-card .field-label { display: block; font-weight: 600; margin-bottom: 10px; font-size: 0.9rem; }
+.publish-card .field-label input { display: block; width: 100%; margin-top: 4px; }
+.publish-msg { margin-top: 10px; padding: 10px 12px; border-radius: 10px; font-size: 0.9rem; }
+.publish-msg.ok { background: rgba(46, 125, 50, 0.12); color: #1b5e20; }
+.publish-msg.err { background: rgba(217, 54, 62, 0.12); color: #b3262d; }
+.publish-link { display: flex; align-items: center; gap: 10px; margin: 12px 0 4px; }
+.publish-url { flex: 1; min-width: 0; font-size: 0.8rem; color: var(--muted); overflow-wrap: anywhere; }
+.viewer-gate { max-width: 420px; margin: 12vh auto 0; padding: 0 16px; }
+.viewer-stamp { text-align: center; font-size: 0.8rem; margin: -4px 0 8px; }

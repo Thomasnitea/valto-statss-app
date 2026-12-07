@@ -1,9 +1,11 @@
 // Bump this version string whenever any cached file changes, so clients pick up the update.
-const CACHE_NAME = 'korfbal-app-v20';
+const CACHE_NAME = 'korfbal-app-v21';
 
 const ASSETS = [
   './',
   './index.html',
+  './spelers.html',
+  './share.js',
   './style.css',
   './app.js',
   './export.js',
@@ -34,6 +36,11 @@ self.addEventListener('activate', (event) => {
 // Cache-first: serve instantly from cache, refresh the cache in the background when online.
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
+
+  // Gepubliceerde spelersdata en externe verzoeken (GitHub API) altijd rechtstreeks via het netwerk,
+  // anders blijft een oude versie of een oude sha uit de cache komen.
+  const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin || url.pathname.includes('/data/')) return;
 
   event.respondWith(
     caches.match(event.request).then((cached) => {

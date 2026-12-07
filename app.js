@@ -14,8 +14,17 @@ const ICONS = {
 
 const DEFAULT_SETTINGS = { shotLocation: false, opponentShotLocation: false, possession: false };
 
-let data = loadData();
-let route = { name: 'home' };
+// Viewer-modus (spelers.html): alleen-lezen spelers-dashboard op basis van gepubliceerde, versleutelde data.
+const VIEWER = document.body.dataset.viewer === '1';
+const VIEWER_CODE_KEY = 'korfbal-viewer-code';
+const VIEWER_CACHE_KEY = 'korfbal-viewer-cache';
+const PUBLISH_KEY = 'korfbal-app-publish';
+const PUBLISH_REPO = { owner: 'Thomasnitea', repo: 'valto-statss-app', branch: 'main', path: 'data/published.json' };
+
+let data = VIEWER ? { players: [], matches: [] } : loadData();
+let route = VIEWER ? { name: 'players', tab: 'stats', playerId: null } : { name: 'home' };
+let viewer = { phase: 'locked', error: '', publishedAt: null };
+let publishUi = { busy: false, message: '', ok: null, editing: false };
 let subModalOpen = false;
 let pendingShot = null;
 let statsFilter = 'all';
@@ -78,6 +87,7 @@ function loadData() {
 }
 
 function saveData() {
+  if (VIEWER) return; // de viewer mag de wedstrijddata van de tablet nooit overschrijven
   localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
 }
 
@@ -376,6 +386,10 @@ function renderScoreboardSide(label, split, alignClass, xgTotal) {
 
 function render() {
   const app = document.getElementById('app');
+  if (VIEWER && viewer.phase !== 'ready') {
+    app.innerHTML = renderViewerGate();
+    return;
+  }
   if (route.name !== 'live') pendingShot = null;
   let html;
   switch (route.name) {
@@ -459,8 +473,22 @@ function renderHome() {
 }
 
 function renderPlayers() {
-  const tab = route.tab || 'stats';
+  const tab = VIEWER ? 'stats' : (route.tab || 'stats');
   if (route.playerId && tab === 'stats') return renderPlayerDetail(route.playerId);
+  if (VIEWER) {
+    const stamp = viewer.publishedAt
+      ? new Date(viewer.publishedAt).toLocaleString('nl-NL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })
+      : '';
+    return `
+      <div class="topbar">
+        <span></span>
+        <h1>Spelers</h1>
+        <button type="button" class="link-btn" data-action="viewer-refresh">Vernieuwen</button>
+      </div>
+      ${stamp ? `<div class="muted viewer-stamp">Bijgewerkt: ${stamp}</div>` : ''}
+      ${renderPlayerDashboard()}
+    `;
+  }
   const tabs = `
     <div class="tabs">
       <button type="button" class="tab ${tab === 'stats' ? 'active' : ''}" data-action="players-tab" data-id="stats">Statistieken</button>
@@ -770,6 +798,7 @@ function renderPlayersManage() {
     </div>`).join('');
 
   return `
+    ${renderPublishCard()}
     <div class="card">
       <h2>Nieuwe speler</h2>
       <form class="inline" data-form="add-player">
@@ -782,6 +811,192 @@ function renderPlayersManage() {
       ${rows || '<div class="empty-state">Nog geen spelers toegevoegd.</div>'}
     </div>
   `;
+}
+
+// ---------------------------- Publiceren voor spelers ----------------------
+
+function loadPublishSettings() {
+  try {
+    return JSON.parse(localStorage.getItem(PUBLISH_KEY) || '{}') || {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function savePublishSettings(s) {
+  localStorage.setItem(PUBLISH_KEY, JSON.stringify(s));
+}
+
+function viewerLink() {
+  return new URL('spelers.html', location.href).href;
+}
+
+function renderPublishCard() {
+  const s = loadPublishSettings();
+  const configured = !!(s.token && s.code);
+  const finished = data.matches.filter((m) => m.status === 'finished').length;
+  const msg = publishUi.message
+    ? `<div class="publish-msg ${publishUi.ok ? 'ok' : 'err'}">${escapeHtml(publishUi.message)}</div>`
+    : '';
+
+  if (!configured || publishUi.editing) {
+    return `
+      <div class="card publish-card">
+        <h2>Publiceren naar spelers</h2>
+        <p class="muted">Spelers bekijken hun statistieken op een eigen pagina. De data wordt versleuteld met een teamcode en via GitHub gepubliceerd. Maak op GitHub een <strong>fine-grained token</strong> met alleen toegang tot de repo <em>${PUBLISH_REPO.repo}</em> en recht <em>Contents: Read and write</em>.</p>
+        <form class="inline publish-form" data-form="publish-settings" autocomplete="off">
+          <label class="field-label">GitHub-token
+            <input type="password" name="token" placeholder="${s.token ? 'Opgeslagen (leeg laten om te behouden)' : 'github_pat_…'}" ${s.token ? '' : 'required'} autocomplete="off">
+          </label>
+          <label class="field-label">Teamcode (liefst een lange zin)
+            <input type="text" name="code" value="${escapeHtml(s.code || '')}" placeholder="bijv. blauwe-korf-springt-hoog" required minlength="8" autocomplete="off">
+          </label>
+          <button type="submit" class="btn btn-primary btn-block">Opslaan</button>
+        </form>
+        ${msg}
+      </div>`;
+  }
+
+  const last = s.lastPublishedAt
+    ? `Laatst gepubliceerd: ${new Date(s.lastPublishedAt).toLocaleString('nl-NL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}`
+    : 'Nog niet gepubliceerd.';
+  return `
+    <div class="card publish-card">
+      <h2>Publiceren naar spelers</h2>
+      <p class="muted">${finished} afgeronde wedstrijd${finished === 1 ? '' : 'en'} · ${last}</p>
+      <button type="button" class="btn btn-primary btn-block" data-action="publish" ${publishUi.busy || finished === 0 ? 'disabled' : ''}>${publishUi.busy ? 'Bezig met publiceren…' : 'Publiceer nu'}</button>
+      ${msg}
+      <div class="publish-link">
+        <span class="publish-url">${escapeHtml(viewerLink())}</span>
+        <button type="button" class="btn btn-sm" data-action="copy-link">Kopieer link</button>
+      </div>
+      <button type="button" class="link-btn" data-action="publish-edit">Token of teamcode wijzigen</button>
+    </div>`;
+}
+
+async function publishToGithub() {
+  if (publishUi.busy) return;
+  const s = loadPublishSettings();
+  const matches = data.matches.filter((m) => m.status === 'finished');
+  if (!s.token || !s.code || matches.length === 0) return;
+
+  publishUi = { busy: true, message: '', ok: null, editing: false };
+  render();
+  const { owner, repo, branch, path } = PUBLISH_REPO;
+  const api = `https://api.github.com/repos/${owner}/${repo}/contents/${path}`;
+  const headers = {
+    Authorization: `Bearer ${s.token}`,
+    Accept: 'application/vnd.github+json',
+    'X-GitHub-Api-Version': '2022-11-28',
+  };
+  const fail = (status) => {
+    if (status === 401) return 'Token ongeldig of verlopen. Maak een nieuw token en vul het in.';
+    if (status === 403 || status === 404) return 'Geen toegang tot de repo. Controleer of het token recht Contents: Read and write heeft voor deze repo.';
+    return `GitHub gaf een fout (${status}). Probeer het later opnieuw.`;
+  };
+
+  try {
+    const file = await encryptJson({ players: data.players, matches }, s.code);
+    const content = btoa(JSON.stringify(file)); // alleen ASCII (base64 + JSON)
+    let status = 0;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const getRes = await fetch(`${api}?ref=${branch}`, { headers, cache: 'no-store' });
+      let sha;
+      if (getRes.status === 200) sha = (await getRes.json()).sha;
+      else if (getRes.status !== 404) { status = getRes.status; break; }
+      const putRes = await fetch(api, {
+        method: 'PUT',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: `Publiceer spelersdata (${matches.length} wedstrijden)`, content, sha, branch }),
+      });
+      if (putRes.ok) {
+        savePublishSettings({ ...s, lastPublishedAt: new Date().toISOString() });
+        publishUi = { busy: false, message: 'Gepubliceerd. Het kan een paar minuten duren voordat spelers de nieuwe versie zien.', ok: true, editing: false };
+        render();
+        return;
+      }
+      status = putRes.status;
+      if (status !== 409 && status !== 422) break;
+    }
+    publishUi = { busy: false, message: fail(status), ok: false, editing: false };
+  } catch (e) {
+    publishUi = { busy: false, message: e instanceof TypeError ? 'Geen verbinding. Probeer het opnieuw zodra je online bent.' : 'Publiceren mislukt.', ok: false, editing: false };
+  }
+  render();
+}
+
+async function copyViewerLink() {
+  try {
+    await navigator.clipboard.writeText(viewerLink());
+    showToast('Link gekopieerd');
+  } catch (e) {
+    showToast('Kopiëren mislukt, selecteer de link handmatig');
+  }
+  render();
+}
+
+// ---------------------------- Spelerspagina (viewer) -----------------------
+
+function renderViewerGate() {
+  if (viewer.phase === 'loading') {
+    return '<div class="viewer-gate"><div class="card"><h1>Valto statistieken</h1><p class="muted">Gegevens laden…</p></div></div>';
+  }
+  return `
+    <div class="viewer-gate">
+      <div class="card">
+        <h1>Valto statistieken</h1>
+        <p class="muted">Vul de teamcode in om jouw statistieken te bekijken.</p>
+        <form class="inline" data-form="viewer-code" autocomplete="off">
+          <input type="password" name="code" placeholder="Teamcode" required autocomplete="off">
+          <button type="submit" class="btn btn-primary btn-block">Openen</button>
+        </form>
+        ${viewer.error ? `<div class="publish-msg err">${escapeHtml(viewer.error)}</div>` : ''}
+      </div>
+    </div>`;
+}
+
+async function loadViewerData(code) {
+  viewer.phase = 'loading';
+  viewer.error = '';
+  render();
+  let file = null;
+  let notFound = false;
+  try {
+    const res = await fetch(`data/published.json?ts=${Date.now()}`, { cache: 'no-store' });
+    if (res.status === 404) notFound = true;
+    if (!res.ok) throw new Error(`http-${res.status}`);
+    file = await res.json();
+    try { localStorage.setItem(VIEWER_CACHE_KEY, JSON.stringify(file)); } catch (e) { /* opslag niet beschikbaar */ }
+  } catch (e) {
+    try { file = JSON.parse(localStorage.getItem(VIEWER_CACHE_KEY) || 'null'); } catch (e2) { file = null; }
+  }
+  if (!file) {
+    viewer.phase = 'locked';
+    viewer.error = notFound
+      ? 'Er is nog niets gepubliceerd.'
+      : 'Kan de gegevens niet ophalen. Controleer je verbinding en probeer het opnieuw.';
+    render();
+    return;
+  }
+  try {
+    const payload = await decryptJson(file, code);
+    data = { players: payload.players || [], matches: payload.matches || [] };
+    viewer.publishedAt = file.publishedAt || null;
+    viewer.phase = 'ready';
+    try { localStorage.setItem(VIEWER_CODE_KEY, code); } catch (e) { /* opslag niet beschikbaar */ }
+  } catch (e) {
+    viewer.phase = 'locked';
+    viewer.error = e.message === 'wrong-code' ? 'Onjuiste code.' : 'De gegevens konden niet gelezen worden.';
+    try { localStorage.removeItem(VIEWER_CODE_KEY); } catch (e2) { /* niets */ }
+  }
+  render();
+}
+
+function startViewer() {
+  let code = null;
+  try { code = localStorage.getItem(VIEWER_CODE_KEY); } catch (e) { code = null; }
+  if (code) loadViewerData(code);
+  else render();
 }
 
 function renderSettingsCard(m) {
@@ -1481,6 +1696,15 @@ function onClick(e) {
     case 'finish-match': finishMatch(id); break;
     case 'export-excel': doExportExcel(id); break;
     case 'export-md': doExportMarkdown(id); break;
+    case 'publish': publishToGithub(); break;
+    case 'publish-edit': publishUi = { busy: false, message: '', ok: null, editing: true }; render(); break;
+    case 'copy-link': copyViewerLink(); break;
+    case 'viewer-refresh': {
+      let code = null;
+      try { code = localStorage.getItem(VIEWER_CODE_KEY); } catch (err) { code = null; }
+      if (code) loadViewerData(code);
+      break;
+    }
     default: break;
   }
 }
@@ -1519,6 +1743,17 @@ function onSubmit(e) {
     data.matches.push(match);
     saveData();
     route = { name: 'setup', matchId: match.id };
+    render();
+  } else if (type === 'viewer-code') {
+    const code = form.elements.code.value;
+    if (code) loadViewerData(code);
+  } else if (type === 'publish-settings') {
+    const prev = loadPublishSettings();
+    const token = form.elements.token.value.trim() || prev.token;
+    const code = form.elements.code.value.trim();
+    if (!token || code.length < 8) return;
+    savePublishSettings({ ...prev, token, code });
+    publishUi = { busy: false, message: 'Opgeslagen. Je kunt nu publiceren.', ok: true, editing: false };
     render();
   } else if (type === 'add-player') {
     const name = form.elements.name.value.trim();
@@ -1628,7 +1863,7 @@ const app = document.getElementById('app');
 app.addEventListener('click', onClick);
 app.addEventListener('submit', onSubmit);
 app.addEventListener('change', onChange);
-render();
+if (VIEWER) startViewer(); else render();
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Valto statistieken</title>
+<meta name="theme-color" content="#1f7a4d">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="icon" href="icons/icon-192.png">
+<script>
+  try {
+    var savedTheme = localStorage.getItem('korfbal-app-theme');
+    if (savedTheme && savedTheme !== 'default') {
+      document.documentElement.setAttribute('data-theme', savedTheme);
+    }
+  } catch (e) {}
+</script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-viewer="1">
+<div id="app"></div>
+
+<script src="share.js"></script>
+<script src="export.js"></script>
+<script src="xg.js"></script>
+<script src="charts.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

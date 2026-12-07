@@ -33,14 +33,22 @@ try {
                 $bytes = [System.IO.File]::ReadAllBytes($filePath)
                 $response.ContentType = $contentType
                 $response.ContentLength64 = $bytes.Length
-                $response.OutputStream.Write($bytes, 0, $bytes.Length)
+                if ($request.HttpMethod -ne "HEAD") {
+                    $response.OutputStream.Write($bytes, 0, $bytes.Length)
+                }
             } else {
                 $response.StatusCode = 404
                 $notFound = [System.Text.Encoding]::UTF8.GetBytes("Not found: $path")
-                $response.OutputStream.Write($notFound, 0, $notFound.Length)
+                $response.ContentLength64 = $notFound.Length
+                if ($request.HttpMethod -ne "HEAD") {
+                    $response.OutputStream.Write($notFound, 0, $notFound.Length)
+                }
             }
+        } catch {
+            # Eén mislukt verzoek (bijv. afgebroken verbinding) mag de server niet stoppen.
+            Write-Host "Request mislukt: $($_.Exception.Message)"
         } finally {
-            $response.OutputStream.Close()
+            try { $response.OutputStream.Close() } catch { }
         }
     }
 } finally {
