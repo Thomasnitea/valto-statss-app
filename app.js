@@ -16,15 +16,15 @@ const DEFAULT_SETTINGS = { shotLocation: false, opponentShotLocation: false, pos
 
 // Viewer-modus (spelers.html): alleen-lezen spelers-dashboard op basis van gepubliceerde, versleutelde data.
 const VIEWER = document.body.dataset.viewer === '1';
-const VIEWER_CODE_KEY = 'korfbal-viewer-code';
+const VIEWER_LOGIN_KEY = 'korfbal-viewer-login';
 const VIEWER_CACHE_KEY = 'korfbal-viewer-cache';
 const PUBLISH_KEY = 'korfbal-app-publish';
 const PUBLISH_REPO = { owner: 'Thomasnitea', repo: 'valto-statss-app', branch: 'main', path: 'data/published.json' };
 
 let data = VIEWER ? { players: [], matches: [] } : loadData();
 let route = VIEWER ? { name: 'players', tab: 'stats', playerId: null } : { name: 'home' };
-let viewer = { phase: 'locked', error: '', publishedAt: null };
-let publishUi = { busy: false, message: '', ok: null, editing: false };
+let viewer = { phase: 'locked', error: '', publishedAt: null, role: null, playerId: null, username: '' };
+let publishUi = { busy: false, message: '', ok: null, editing: false, codesOpen: false };
 let subModalOpen = false;
 let pendingShot = null;
 let statsFilter = 'all';
@@ -479,13 +479,14 @@ function renderPlayers() {
     const stamp = viewer.publishedAt
       ? new Date(viewer.publishedAt).toLocaleString('nl-NL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })
       : '';
+    const who = isPlayerView() ? escapeHtml(getPlayerName(viewer.playerId)) : 'Trainer';
     return `
       <div class="topbar">
-        <span></span>
-        <h1>Spelers</h1>
+        <button type="button" class="link-btn" data-action="viewer-logout">Uitloggen</button>
+        <h1>${isPlayerView() ? 'Mijn statistieken' : 'Spelers'}</h1>
         <button type="button" class="link-btn" data-action="viewer-refresh">Vernieuwen</button>
       </div>
-      ${stamp ? `<div class="muted viewer-stamp">Bijgewerkt: ${stamp}</div>` : ''}
+      <div class="muted viewer-stamp">${who}${stamp ? ` · bijgewerkt ${stamp}` : ''}</div>
       ${renderPlayerDashboard()}
     `;
   }
@@ -548,7 +549,14 @@ function emptyAgg() {
 function playerAggregates() {
   const { finished, selected } = statsMatches();
   const agg = {};
+  // Spelerspagina: de teamtotalen komen kant-en-klaar mee (de gegevens van anderen zitten er niet in).
+  const summaryTeam = { goals: 0, misses: 0, xg: 0, locShots: 0, locGoals: 0, playerGames: 0 };
+  let hasSummary = false;
   selected.forEach((m) => {
+    if (m.teamTotals) {
+      hasSummary = true;
+      PERIOD_KEYS.forEach((k) => { summaryTeam[k] += m.teamTotals[k] || 0; });
+    }
     const split = computeHalfSplit(m.squad, m.initialLineup, m.events);
     m.squad.forEach((id) => {
       const p = split.players[id];
@@ -588,6 +596,10 @@ function playerAggregates() {
     team.locGoals += a.locGoals;
     team.playerGames += a.games;
   });
+  if (hasSummary) {
+    summaryTeam.playerGames = team.playerGames;
+    return { finished, selected, agg, team: summaryTeam };
+  }
   return { finished, selected, agg, team };
 }
 
@@ -662,7 +674,7 @@ function renderPlayerDashboard() {
           <div><span class="pstat-num">${perGame(a.goals, a.games)}</span><span class="pstat-lbl">Goals/wed</span></div>
           <div><span class="pstat-num">${perGame(attempts, a.games)}</span><span class="pstat-lbl">Kansen/wed</span></div>
         </div>
-        <div class="pstat-badges">${xgBadge(a)}${selected.length > 0 && ids.length > 1 ? vsTeamBadge(a, team) : ''}</div>
+        <div class="pstat-badges">${xgBadge(a)}${selected.length > 0 && (ids.length > 1 || isPlayerView()) ? vsTeamBadge(a, team) : ''}</div>
       </div>`;
   }).join('');
 
@@ -753,7 +765,7 @@ function renderPlayerDetail(playerId) {
     const d = r.locGoals - r.xg;
     const chip = r.locShots > 0 ? `<span class="xg-badge ${d >= 0 ? 'up' : 'down'}">${fmtSigned(d)}</span>` : '–';
     return `
-    <tr class="row-link" data-action="open-match" data-id="${r.match.id}">
+    <tr ${VIEWER ? '' : `class="row-link" data-action="open-match" data-id="${r.match.id}"`}>
       <td>${formatDate(r.match.date)}</td>
       <td>${escapeHtml(r.match.opponent || 'Onbekend')}</td>
       <td>${r.goals}</td>
@@ -814,6 +826,11 @@ function renderPlayersManage() {
 }
 
 // ---------------------------- Publiceren voor spelers ----------------------
+// Elke speler en de trainer krijgen een eigen gebruikersnaam + persoonlijke code. Per persoon wordt een apart,
+// versleuteld pakketje gepubliceerd: de trainer krijgt alles, een speler alleen de teamtotalen en de eigen gegevens.
+
+const ADMIN_ID = 'admin';
+const ADMIN_USERNAME = 'trainer';
 
 function loadPublishSettings() {
   try {
@@ -827,29 +844,55 @@ function savePublishSettings(s) {
   localStorage.setItem(PUBLISH_KEY, JSON.stringify(s));
 }
 
+// Zorgt dat de trainer en elke speler een code heeft (nieuwe codes worden meteen opgeslagen).
+function ensurePublishCodes() {
+  const s = loadPublishSettings();
+  let changed = false;
+  if (!s.codes) { s.codes = {}; changed = true; }
+  if (!s.codes[ADMIN_ID]) {
+    s.codes[ADMIN_ID] = s.code && s.code.length >= 8 ? s.code : generateCode(); // oude teamcode wordt trainerscode
+    changed = true;
+  }
+  if (s.code !== undefined) { delete s.code; changed = true; }
+  data.players.forEach((p) => {
+    if (!s.codes[p.id]) { s.codes[p.id] = generateCode(); changed = true; }
+  });
+  if (changed) savePublishSettings(s);
+  return s;
+}
+
+// [{ id, name, username, code }]: trainer eerst; dubbele namen krijgen een volgnummer.
+function loginList(s) {
+  const seen = { [normalizeUsername(ADMIN_USERNAME)]: 1 };
+  const list = [{ id: ADMIN_ID, name: 'Trainer', username: ADMIN_USERNAME, code: s.codes[ADMIN_ID] }];
+  [...data.players].sort((a, b) => a.name.localeCompare(b.name)).forEach((p) => {
+    const key = normalizeUsername(p.name);
+    seen[key] = (seen[key] || 0) + 1;
+    list.push({ id: p.id, name: p.name, username: seen[key] > 1 ? `${p.name} ${seen[key]}` : p.name, code: s.codes[p.id] });
+  });
+  return list;
+}
+
 function viewerLink() {
   return new URL('spelers.html', location.href).href;
 }
 
 function renderPublishCard() {
-  const s = loadPublishSettings();
-  const configured = !!(s.token && s.code);
+  const hasToken = !!loadPublishSettings().token;
+  const s = hasToken ? ensurePublishCodes() : loadPublishSettings();
   const finished = data.matches.filter((m) => m.status === 'finished').length;
   const msg = publishUi.message
     ? `<div class="publish-msg ${publishUi.ok ? 'ok' : 'err'}">${escapeHtml(publishUi.message)}</div>`
     : '';
 
-  if (!configured || publishUi.editing) {
+  if (!hasToken || publishUi.editing) {
     return `
       <div class="card publish-card">
         <h2>Publiceren naar spelers</h2>
-        <p class="muted">Spelers bekijken hun statistieken op een eigen pagina. De data wordt versleuteld met een teamcode en via GitHub gepubliceerd. Maak op GitHub een <strong>fine-grained token</strong> met alleen toegang tot de repo <em>${PUBLISH_REPO.repo}</em> en recht <em>Contents: Read and write</em>.</p>
+        <p class="muted">Spelers loggen in op een eigen pagina en zien daar het team en hun eigen gegevens. De data wordt per persoon versleuteld en via GitHub gepubliceerd. Maak op GitHub een <strong>fine-grained token</strong> met alleen toegang tot de repo <em>${PUBLISH_REPO.repo}</em> en recht <em>Contents: Read and write</em>.</p>
         <form class="inline publish-form" data-form="publish-settings" autocomplete="off">
           <label class="field-label">GitHub-token
             <input type="password" name="token" placeholder="${s.token ? 'Opgeslagen (leeg laten om te behouden)' : 'github_pat_…'}" ${s.token ? '' : 'required'} autocomplete="off">
-          </label>
-          <label class="field-label">Teamcode (liefst een lange zin)
-            <input type="text" name="code" value="${escapeHtml(s.code || '')}" placeholder="bijv. blauwe-korf-springt-hoog" required minlength="8" autocomplete="off">
           </label>
           <button type="submit" class="btn btn-primary btn-block">Opslaan</button>
         </form>
@@ -860,6 +903,19 @@ function renderPublishCard() {
   const last = s.lastPublishedAt
     ? `Laatst gepubliceerd: ${new Date(s.lastPublishedAt).toLocaleString('nl-NL', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}`
     : 'Nog niet gepubliceerd.';
+  const codeRows = publishUi.codesOpen ? `
+      <div class="login-list">
+        ${loginList(s).map((r) => `
+          <div class="login-row">
+            <div class="login-info">
+              <div class="login-name">${escapeHtml(r.username)}${r.id === ADMIN_ID ? ' <span class="muted">(ziet alles)</span>' : ''}</div>
+              <div class="login-code">${escapeHtml(r.code)}</div>
+            </div>
+            <button type="button" class="btn btn-sm" data-action="share-login" data-id="${r.id}">Deel</button>
+            <button type="button" class="btn btn-sm" data-action="regen-code" data-id="${r.id}">Nieuwe code</button>
+          </div>`).join('')}
+        <p class="muted">Na een nieuwe code: publiceer opnieuw en stuur de speler de nieuwe code.</p>
+      </div>` : '';
   return `
     <div class="card publish-card">
       <h2>Publiceren naar spelers</h2>
@@ -870,17 +926,42 @@ function renderPublishCard() {
         <span class="publish-url">${escapeHtml(viewerLink())}</span>
         <button type="button" class="btn btn-sm" data-action="copy-link">Kopieer link</button>
       </div>
-      <button type="button" class="link-btn" data-action="publish-edit">Token of teamcode wijzigen</button>
+      <button type="button" class="btn btn-block mt-8" data-action="codes-toggle">${publishUi.codesOpen ? 'Inlogcodes verbergen' : 'Inlogcodes tonen en delen'}</button>
+      ${codeRows}
+      <button type="button" class="link-btn" data-action="publish-edit">Token wijzigen</button>
     </div>`;
+}
+
+// Gegevens voor één speler: alleen de eigen goals/kansen + rust-markeringen, plus de teamtotalen per wedstrijd.
+function buildPlayerPayload(player, finished) {
+  const matches = finished.filter((m) => m.squad.includes(player.id)).map((m) => {
+    const split = computeHalfSplit(m.squad, m.initialLineup, m.events);
+    const teamTotals = { goals: 0, misses: 0, xg: 0, locShots: 0, locGoals: 0 };
+    m.squad.forEach((id) => {
+      const t = split.players[id] && split.players[id].total;
+      if (t) PERIOD_KEYS.forEach((k) => { teamTotals[k] += t[k]; });
+    });
+    const events = m.events
+      .filter((ev) => ev.type === 'halftime' || ((ev.type === 'goal' || ev.type === 'miss') && ev.playerId === player.id))
+      .map((ev) => ({ type: ev.type, playerId: ev.playerId, t: ev.t, loc: ev.loc, special: ev.special }));
+    return {
+      id: m.id, date: m.date, opponent: m.opponent, status: 'finished',
+      squad: [player.id], initialLineup: { attackers: [player.id], defenders: [] },
+      events, teamTotals,
+    };
+  });
+  return { role: 'player', playerId: player.id, players: [{ id: player.id, name: player.name }], matches };
 }
 
 async function publishToGithub() {
   if (publishUi.busy) return;
-  const s = loadPublishSettings();
-  const matches = data.matches.filter((m) => m.status === 'finished');
-  if (!s.token || !s.code || matches.length === 0) return;
+  const hadToken = !!loadPublishSettings().token;
+  if (!hadToken) return;
+  const s = ensurePublishCodes();
+  const finished = data.matches.filter((m) => m.status === 'finished');
+  if (finished.length === 0) return;
 
-  publishUi = { busy: true, message: '', ok: null, editing: false };
+  publishUi = { ...publishUi, busy: true, message: '', ok: null, editing: false };
   render();
   const { owner, repo, branch, path } = PUBLISH_REPO;
   const api = `https://api.github.com/repos/${owner}/${repo}/contents/${path}`;
@@ -896,8 +977,17 @@ async function publishToGithub() {
   };
 
   try {
-    const file = await encryptJson({ players: data.players, matches }, s.code);
-    const content = btoa(JSON.stringify(file)); // alleen ASCII (base64 + JSON)
+    const entries = [];
+    for (const r of loginList(s)) {
+      const payload = r.id === ADMIN_ID
+        ? { role: 'admin', players: data.players, matches: finished }
+        : buildPlayerPayload(data.players.find((p) => p.id === r.id), finished);
+      const enc = await encryptJson(payload, r.code);
+      entries.push({ slug: await usernameSlug(r.username), v: enc.v, salt: enc.salt, iv: enc.iv, ct: enc.ct });
+    }
+    entries.sort((a, b) => a.slug.localeCompare(b.slug)); // volgorde zegt niets over wie wie is
+    const content = btoa(JSON.stringify({ v: 2, publishedAt: new Date().toISOString(), entries })); // alleen ASCII
+
     let status = 0;
     for (let attempt = 0; attempt < 2; attempt++) {
       const getRes = await fetch(`${api}?ref=${branch}`, { headers, cache: 'no-store' });
@@ -907,20 +997,20 @@ async function publishToGithub() {
       const putRes = await fetch(api, {
         method: 'PUT',
         headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: `Publiceer spelersdata (${matches.length} wedstrijden)`, content, sha, branch }),
+        body: JSON.stringify({ message: `Publiceer spelersdata (${finished.length} wedstrijden)`, content, sha, branch }),
       });
       if (putRes.ok) {
-        savePublishSettings({ ...s, lastPublishedAt: new Date().toISOString() });
-        publishUi = { busy: false, message: 'Gepubliceerd. Het kan een paar minuten duren voordat spelers de nieuwe versie zien.', ok: true, editing: false };
+        savePublishSettings({ ...loadPublishSettings(), lastPublishedAt: new Date().toISOString() });
+        publishUi = { ...publishUi, busy: false, message: 'Gepubliceerd. Het kan een paar minuten duren voordat spelers de nieuwe versie zien.', ok: true, editing: false };
         render();
         return;
       }
       status = putRes.status;
       if (status !== 409 && status !== 422) break;
     }
-    publishUi = { busy: false, message: fail(status), ok: false, editing: false };
+    publishUi = { ...publishUi, busy: false, message: fail(status), ok: false, editing: false };
   } catch (e) {
-    publishUi = { busy: false, message: e instanceof TypeError ? 'Geen verbinding. Probeer het opnieuw zodra je online bent.' : 'Publiceren mislukt.', ok: false, editing: false };
+    publishUi = { ...publishUi, busy: false, message: e instanceof TypeError ? 'Geen verbinding. Probeer het opnieuw zodra je online bent.' : 'Publiceren mislukt.', ok: false, editing: false };
   }
   render();
 }
@@ -935,7 +1025,43 @@ async function copyViewerLink() {
   render();
 }
 
+// Deelt de inloggegevens van één persoon (deelmenu van de tablet, anders naar het klembord).
+async function shareLogin(id) {
+  const row = loginList(ensurePublishCodes()).find((r) => r.id === id);
+  if (!row) return;
+  const text = row.id === ADMIN_ID
+    ? `Valto-statistieken (trainer)\nLink: ${viewerLink()}\nNaam: ${row.username}\nCode: ${row.code}`
+    : `Hoi ${row.name}! Je Valto-statistieken bekijk je hier: ${viewerLink()}\nNaam: ${row.username}\nCode: ${row.code}`;
+  try {
+    if (navigator.share) {
+      await navigator.share({ text });
+      return;
+    }
+  } catch (e) {
+    if (e && e.name === 'AbortError') return;
+  }
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast('Bericht gekopieerd');
+  } catch (e) {
+    showToast('Kopiëren mislukt');
+  }
+  render();
+}
+
+function regenerateCode(id) {
+  const s = ensurePublishCodes();
+  s.codes[id] = generateCode();
+  savePublishSettings(s);
+  showToast('Nieuwe code gemaakt. Publiceer opnieuw en deel hem.');
+  render();
+}
+
 // ---------------------------- Spelerspagina (viewer) -----------------------
+
+function isPlayerView() {
+  return VIEWER && viewer.role === 'player';
+}
 
 function renderViewerGate() {
   if (viewer.phase === 'loading') {
@@ -945,19 +1071,29 @@ function renderViewerGate() {
     <div class="viewer-gate">
       <div class="card">
         <h1>Valto statistieken</h1>
-        <p class="muted">Vul de teamcode in om jouw statistieken te bekijken.</p>
-        <form class="inline" data-form="viewer-code" autocomplete="off">
-          <input type="password" name="code" placeholder="Teamcode" required autocomplete="off">
-          <button type="submit" class="btn btn-primary btn-block">Openen</button>
+        <p class="muted">Log in met je naam en persoonlijke code.</p>
+        <form class="inline" data-form="viewer-login" autocomplete="off">
+          <input type="text" name="username" placeholder="Naam" value="${escapeHtml(viewer.username || '')}" required autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
+          <input type="password" name="code" placeholder="Code" required autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false">
+          <button type="submit" class="btn btn-primary btn-block">Inloggen</button>
         </form>
         ${viewer.error ? `<div class="publish-msg err">${escapeHtml(viewer.error)}</div>` : ''}
       </div>
     </div>`;
 }
 
-async function loadViewerData(code) {
+function readViewerLogin() {
+  try {
+    return JSON.parse(localStorage.getItem(VIEWER_LOGIN_KEY) || 'null');
+  } catch (e) {
+    return null;
+  }
+}
+
+async function loadViewerData(username, code) {
   viewer.phase = 'loading';
   viewer.error = '';
+  viewer.username = username;
   render();
   let file = null;
   let notFound = false;
@@ -979,23 +1115,37 @@ async function loadViewerData(code) {
     return;
   }
   try {
-    const payload = await decryptJson(file, code);
+    if (file.v !== 2 || !Array.isArray(file.entries)) throw new Error('bad-file');
+    const slug = await usernameSlug(username);
+    const entry = file.entries.find((e) => e.slug === slug);
+    if (!entry) throw new Error('wrong-code'); // zelfde melding als bij een foute code
+    const payload = await decryptJson(entry, code);
     data = { players: payload.players || [], matches: payload.matches || [] };
+    viewer.role = payload.role === 'admin' ? 'admin' : 'player';
+    viewer.playerId = payload.playerId || null;
     viewer.publishedAt = file.publishedAt || null;
     viewer.phase = 'ready';
-    try { localStorage.setItem(VIEWER_CODE_KEY, code); } catch (e) { /* opslag niet beschikbaar */ }
+    route = { name: 'players', tab: 'stats', playerId: null };
+    statsFilter = 'all';
+    try { localStorage.setItem(VIEWER_LOGIN_KEY, JSON.stringify({ u: username, c: code })); } catch (e) { /* opslag niet beschikbaar */ }
   } catch (e) {
     viewer.phase = 'locked';
-    viewer.error = e.message === 'wrong-code' ? 'Onjuiste code.' : 'De gegevens konden niet gelezen worden.';
-    try { localStorage.removeItem(VIEWER_CODE_KEY); } catch (e2) { /* niets */ }
+    viewer.error = e.message === 'wrong-code' ? 'Onjuiste naam of code.' : 'De gegevens konden niet gelezen worden.';
+    try { localStorage.removeItem(VIEWER_LOGIN_KEY); } catch (e2) { /* niets */ }
   }
   render();
 }
 
+function viewerLogout() {
+  try { localStorage.removeItem(VIEWER_LOGIN_KEY); } catch (e) { /* niets */ }
+  data = { players: [], matches: [] };
+  viewer = { phase: 'locked', error: '', publishedAt: null, role: null, playerId: null, username: '' };
+  render();
+}
+
 function startViewer() {
-  let code = null;
-  try { code = localStorage.getItem(VIEWER_CODE_KEY); } catch (e) { code = null; }
-  if (code) loadViewerData(code);
+  const login = readViewerLogin();
+  if (login && login.u && login.c) loadViewerData(login.u, login.c);
   else render();
 }
 
@@ -1697,12 +1847,15 @@ function onClick(e) {
     case 'export-excel': doExportExcel(id); break;
     case 'export-md': doExportMarkdown(id); break;
     case 'publish': publishToGithub(); break;
-    case 'publish-edit': publishUi = { busy: false, message: '', ok: null, editing: true }; render(); break;
+    case 'publish-edit': publishUi = { ...publishUi, busy: false, message: '', ok: null, editing: true }; render(); break;
     case 'copy-link': copyViewerLink(); break;
+    case 'codes-toggle': publishUi = { ...publishUi, codesOpen: !publishUi.codesOpen }; render(); break;
+    case 'share-login': shareLogin(id); break;
+    case 'regen-code': regenerateCode(id); break;
+    case 'viewer-logout': viewerLogout(); break;
     case 'viewer-refresh': {
-      let code = null;
-      try { code = localStorage.getItem(VIEWER_CODE_KEY); } catch (err) { code = null; }
-      if (code) loadViewerData(code);
+      const login = readViewerLogin();
+      if (login && login.u && login.c) loadViewerData(login.u, login.c);
       break;
     }
     default: break;
@@ -1744,16 +1897,16 @@ function onSubmit(e) {
     saveData();
     route = { name: 'setup', matchId: match.id };
     render();
-  } else if (type === 'viewer-code') {
-    const code = form.elements.code.value;
-    if (code) loadViewerData(code);
+  } else if (type === 'viewer-login') {
+    const username = form.elements.username.value.trim();
+    const code = form.elements.code.value.trim();
+    if (username && code) loadViewerData(username, code);
   } else if (type === 'publish-settings') {
     const prev = loadPublishSettings();
     const token = form.elements.token.value.trim() || prev.token;
-    const code = form.elements.code.value.trim();
-    if (!token || code.length < 8) return;
-    savePublishSettings({ ...prev, token, code });
-    publishUi = { busy: false, message: 'Opgeslagen. Je kunt nu publiceren.', ok: true, editing: false };
+    if (!token) return;
+    savePublishSettings({ ...prev, token });
+    publishUi = { ...publishUi, busy: false, message: 'Opgeslagen. Je kunt nu publiceren.', ok: true, editing: false };
     render();
   } else if (type === 'add-player') {
     const name = form.elements.name.value.trim();

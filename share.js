@@ -33,6 +33,42 @@ async function shareDeriveKey(code, salt) {
   );
 }
 
+// ---- Inloggegevens: gebruikersnaam (spelersnaam) + persoonlijke code ----
+
+// Zelfde schrijfwijze voor invoer en opslag: kleine letters, zonder accenten, spaties samengevoegd.
+function normalizeUsername(name) {
+  return String(name || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+// Naam van het pakketje in het gepubliceerde bestand: hash van de genormaliseerde gebruikersnaam.
+async function usernameSlug(name) {
+  const bytes = new TextEncoder().encode(`valto:${normalizeUsername(name)}`);
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  return Array.from(hash).map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+const CODE_WORDS = [
+  'appel', 'bal', 'beer', 'bloem', 'boom', 'brug', 'bus', 'dak', 'dolfijn', 'draak', 'eend', 'egel',
+  'fiets', 'fluit', 'geit', 'gras', 'haas', 'hond', 'hout', 'ijs', 'inkt', 'jas', 'kaars', 'kameel',
+  'kat', 'klok', 'koe', 'korf', 'kraan', 'kruik', 'kus', 'lamp', 'leeuw', 'lepel', 'lucht', 'maan',
+  'mand', 'melk', 'mier', 'muis', 'naald', 'neus', 'noot', 'olie', 'oven', 'paard', 'park', 'pen',
+  'pijl', 'pinda', 'plank', 'poes', 'raam', 'regen', 'riet', 'roos', 'schaap', 'schip', 'sneeuw', 'spin',
+  'steen', 'stoel', 'tafel', 'tas', 'tent', 'tijger', 'toren', 'trein', 'uil', 'vis', 'vlag', 'vlinder',
+  'vogel', 'vork', 'vuur', 'wolk', 'wortel', 'zand', 'zee', 'zon', 'zebra', 'zwaan', 'bijl', 'berg',
+  'boot', 'brood', 'dorp', 'drop', 'duif', 'fles', 'gans', 'glas', 'hart', 'hek', 'hoed', 'iglo',
+  'jurk', 'kaas', 'kers', 'kip', 'kist', 'koek', 'krab', 'laars', 'mes', 'mos', 'mug', 'nest',
+  'oog', 'ooievaar', 'peer', 'pet', 'pot', 'rat', 'ring', 'rots', 'slak', 'sok', 'tak', 'tulp',
+  'vaas', 'veer', 'wiel', 'wind', 'worm', 'zak', 'zeep', 'zij',
+].slice(0, 128);
+
+// Persoonlijke code: drie willekeurige woorden plus een getal, bijvoorbeeld "tijger-melk-bal-4821".
+function generateCode() {
+  const r = crypto.getRandomValues(new Uint8Array(3));
+  const n = crypto.getRandomValues(new Uint16Array(1))[0] % 10000;
+  const words = Array.from(r).map((b) => CODE_WORDS[b & 127]);
+  return `${words.join('-')}-${String(n).padStart(4, '0')}`;
+}
+
 // Geeft { v, salt, iv, ct, publishedAt } terug (alle bytes base64).
 async function encryptJson(obj, code) {
   const salt = crypto.getRandomValues(new Uint8Array(16));
