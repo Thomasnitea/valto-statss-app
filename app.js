@@ -487,7 +487,7 @@ function renderPlayers() {
         <button type="button" class="link-btn" data-action="viewer-refresh">Vernieuwen</button>
       </div>
       <div class="muted viewer-stamp">${who}${stamp ? ` · bijgewerkt ${stamp}` : ''}</div>
-      ${renderPlayerDashboard()}
+      ${isPlayerView() ? renderOwnDashboard() : renderPlayerDashboard()}
     `;
   }
   const tabs = `
@@ -617,17 +617,18 @@ function vsTeamBadge(a, team) {
   return `<span class="vs-team ${d >= 0 ? 'up' : 'down'}">${d >= 0 ? '+' : '−'}${Math.abs(d)}% t.o.v. team</span>`;
 }
 
-function renderPlayerDashboard() {
-  const { finished, selected, agg, team } = playerAggregates();
-  if (finished.length === 0) {
-    return '<div class="card"><div class="empty-state">Nog geen afgeronde wedstrijden. Zodra je een wedstrijd beëindigt, verschijnen hier de spelerstatistieken.</div></div>';
-  }
-  if (!['all', 'last5'].includes(statsFilter) && !finished.some((m) => m.id === statsFilter)) statsFilter = 'all';
+const NO_MATCHES_HTML = '<div class="card"><div class="empty-state">Nog geen afgeronde wedstrijden. Zodra je een wedstrijd beëindigt, verschijnen hier de spelerstatistieken.</div></div>';
 
+// Een verwijderde of onbekende wedstrijd in het filter valt terug op "alle wedstrijden".
+function normalizeStatsFilter(finished) {
+  if (!['all', 'last5'].includes(statsFilter) && !finished.some((m) => m.id === statsFilter)) statsFilter = 'all';
+}
+
+function renderStatsFilterRow(finished) {
   const chip = (id, label) => `<button type="button" class="chip ${statsFilter === id ? 'active' : ''}" data-action="stats-filter" data-id="${id}">${label}</button>`;
   const matchOptions = [...finished].reverse().map((m) =>
     `<option value="${m.id}" ${statsFilter === m.id ? 'selected' : ''}>${formatDate(m.date)} · ${escapeHtml(m.opponent || 'Onbekend')}</option>`).join('');
-  const filterRow = `
+  return `
     <div class="chip-row">
       ${chip('all', 'Alle wedstrijden')}
       ${finished.length > 1 ? chip('last5', 'Laatste 5') : ''}
@@ -636,15 +637,13 @@ function renderPlayerDashboard() {
         ${matchOptions}
       </select>
     </div>`;
+}
 
-  // Vaste volgorde (op naam), geen rangschikking op prestaties.
-  const ids = Object.keys(agg).filter((id) => getPlayer(id))
-    .sort((x, y) => getPlayerName(x).localeCompare(getPlayerName(y)));
-
-  // Teamstrook: over/under t.o.v. verwachte goals
+// Teamstrook: totalen en over/onder t.o.v. verwachte goals
+function renderTeamStrip(selected, team) {
   const teamTile = (num, lbl) => `<div class="tile"><span class="tile-num">${num}</span><span class="tile-lbl">${lbl}</span></div>`;
   const teamDiff = team.locGoals - team.xg;
-  const strip = `
+  return `
     <div class="tiles tiles-auto">
       ${teamTile(selected.length, selected.length === 1 ? 'Wedstrijd' : 'Wedstrijden')}
       ${teamTile(team.goals, 'Goals')}
@@ -653,6 +652,34 @@ function renderPlayerDashboard() {
       ${team.locShots > 0 ? teamTile(formatXg(team.xg), 'xG') : ''}
       ${team.locShots > 0 ? teamTile(`<span class="${teamDiff >= 0 ? 'pos' : 'neg'}">${fmtSigned(teamDiff)}</span>`, teamDiff >= 0 ? 'Over xG' : 'Onder xG') : ''}
     </div>`;
+}
+
+// Spelerspagina: team en eigen gegevens (tegels en alle grafieken) op één pagina.
+function renderOwnDashboard() {
+  const { finished } = statsMatches();
+  if (finished.length === 0) return NO_MATCHES_HTML;
+  normalizeStatsFilter(finished);
+  const { selected, team } = playerAggregates();
+  return `
+    ${renderStatsFilterRow(finished)}
+    <h2 class="section-title">Team</h2>
+    ${renderTeamStrip(selected, team)}
+    <h2 class="section-title">${escapeHtml(getPlayerName(viewer.playerId))}</h2>
+    ${renderPlayerDetail(viewer.playerId, { embedded: true })}
+  `;
+}
+
+function renderPlayerDashboard() {
+  const { finished, selected, agg, team } = playerAggregates();
+  if (finished.length === 0) return NO_MATCHES_HTML;
+  normalizeStatsFilter(finished);
+  const filterRow = renderStatsFilterRow(finished);
+
+  // Vaste volgorde (op naam), geen rangschikking op prestaties.
+  const ids = Object.keys(agg).filter((id) => getPlayer(id))
+    .sort((x, y) => getPlayerName(x).localeCompare(getPlayerName(y)));
+
+  const strip = renderTeamStrip(selected, team);
 
   const cards = ids.map((id) => {
     const a = agg[id];
@@ -685,11 +712,12 @@ function renderPlayerDashboard() {
   `;
 }
 
-function renderPlayerDetail(playerId) {
+// embedded: zonder terug-balk, als onderdeel van de pagina van een ingelogde speler.
+function renderPlayerDetail(playerId, opts = {}) {
   const { agg, team } = playerAggregates();
   const a = agg[playerId];
   const name = getPlayerName(playerId);
-  const back = `
+  const back = opts.embedded ? '' : `
     <div class="topbar">
       <button class="link-btn" data-action="close-player">&larr; Spelers</button>
       <h1>${escapeHtml(name)}</h1>
