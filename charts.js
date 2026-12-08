@@ -29,8 +29,14 @@ function chartBarsXg(items) {
   const top = Math.ceil(maxVal);
   const y = (v) => T + plotH - (v / top) * plotH;
   const slot = plotW / items.length;
-  const bw = Math.min(30, slot * 0.34);
+  // Met xG-gegevens staan er per wedstrijd drie staven naast elkaar (goals, kansen, xG), anders twee.
+  const hasXg = items.some((i) => i.marker != null);
+  const n = hasXg ? 3 : 2;
   const gap = 3;
+  const bw = Math.min(28, (slot * 0.84 - gap * (n - 1)) / n);
+  const groupW = n * bw + gap * (n - 1);
+  const fs = bw >= 20 ? 13 : bw >= 14 ? 11 : 9;
+  const fsXg = bw >= 20 ? 12 : bw >= 14 ? 10 : 8;
   const base = T + plotH;
 
   let grid = '';
@@ -43,20 +49,21 @@ function chartBarsXg(items) {
   const step = items.length > 8 ? 2 : 1;
   const bars = items.map((it, i) => {
     const cx = L + slot * i + slot / 2;
-    const goalsX = cx - bw - gap / 2;
-    const shotsX = cx + gap / 2;
+    const goalsX = cx - groupW / 2;
+    const shotsX = goalsX + bw + gap;
+    const xgX = shotsX + bw + gap;
     const gy = y(it.value);
     const sy = y(it.shots || 0);
     const marker = it.marker != null
-      ? `<circle cx="${(goalsX + bw / 2).toFixed(1)}" cy="${y(it.marker).toFixed(1)}" r="7" class="ch-marker"/>
-         <text x="${(goalsX - 5).toFixed(1)}" y="${(y(it.marker) + 4).toFixed(1)}" text-anchor="end" class="ch-xg-val">${formatXg(it.marker)}</text>`
+      ? `<rect x="${xgX.toFixed(1)}" y="${y(it.marker).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(2, base - y(it.marker)).toFixed(1)}" rx="4" class="ch-bar-xg"/>
+         <text x="${(xgX + bw / 2).toFixed(1)}" y="${(y(it.marker) - 5).toFixed(1)}" text-anchor="middle" class="ch-xg-val" style="font-size:${fsXg}px">${formatXg(it.marker)}</text>`
       : '';
     const label = i % step === 0 ? `<text x="${cx.toFixed(1)}" y="${H - 12}" text-anchor="middle" class="ch-axis">${it.label}</text>` : '';
     return `
       <rect x="${goalsX.toFixed(1)}" y="${gy.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(2, base - gy).toFixed(1)}" rx="4" class="ch-bar"/>
-      <text x="${(goalsX + bw / 2).toFixed(1)}" y="${(gy - 5).toFixed(1)}" text-anchor="middle" class="ch-val">${it.value}</text>
+      <text x="${(goalsX + bw / 2).toFixed(1)}" y="${(gy - 5).toFixed(1)}" text-anchor="middle" class="ch-val" style="font-size:${fs}px">${it.value}</text>
       <rect x="${shotsX.toFixed(1)}" y="${sy.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(2, base - sy).toFixed(1)}" rx="4" class="ch-bar-shots"/>
-      <text x="${(shotsX + bw / 2).toFixed(1)}" y="${(sy - 5).toFixed(1)}" text-anchor="middle" class="ch-val ch-val-shots">${it.shots || 0}</text>
+      <text x="${(shotsX + bw / 2).toFixed(1)}" y="${(sy - 5).toFixed(1)}" text-anchor="middle" class="ch-val ch-val-shots" style="font-size:${fs}px">${it.shots || 0}</text>
       ${marker}${label}`;
   }).join('');
 

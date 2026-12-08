@@ -764,3 +764,7 @@ tr.row-link:active { background: var(--bench); }
 .login-name { font-weight: 700; overflow-wrap: anywhere; }
 .login-code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.85rem; overflow-wrap: anywhere; }
 .viewer-gate form.inline input { margin-bottom: 8px; }
+
+/* xG als derde (oranje) staaf naast goals en kansen */
+.ch-bar-xg { fill: var(--danger); }
+.lg-bar-xg { background: var(--danger); margin-left: 8px; }

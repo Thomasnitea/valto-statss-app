@@ -746,7 +746,7 @@ function renderPlayerDetail(playerId, opts = {}) {
     <div class="card">
       <h2>Goals en kansen per wedstrijd</h2>
       ${chartBarsXg(matchesAsc.map((r) => ({ label: shortDate(r.match.date), value: r.goals, shots: r.goals + r.misses, marker: r.locShots > 0 ? r.xg : null })))}
-      <div class="legend"><span class="lg-bar"></span> Goals <span class="lg-bar lg-bar-shots"></span> Kansen ${a.locShots > 0 ? '<span class="lg-dot"></span> xG (verwacht, waarde naast de stip)' : ''}</div>
+      <div class="legend"><span class="lg-bar"></span> Goals <span class="lg-bar lg-bar-shots"></span> Kansen ${a.locShots > 0 ? '<span class="lg-bar lg-bar-xg"></span> xG (verwachte goals)' : ''}</div>
     </div>`;
 
   const lineCard = `
@@ -762,7 +762,6 @@ function renderPlayerDetail(playerId, opts = {}) {
       <h2>Helft 1 versus helft 2</h2>
       ${chartStackRow('Helft 1', a.h1.goals, a.h1.misses)}
       ${chartStackRow('Helft 2', a.h2.goals, a.h2.misses)}
-      <p class="muted mt-8">Aandeel gemaakt van alle kansen. Zo zie je wie sterk start of juist sterk eindigt.</p>
     </div>`;
 
   const hasRings = a.rings.some((r) => r.goals + r.misses > 0);
